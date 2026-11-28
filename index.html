@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>タヌキ化けくらべ カードゲーム</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  .card-face { backface-visibility: hidden; transition: transform 0.5s; }
+  .card-container { perspective: 800px; }
+  .card-inner { transition: transform 0.5s; transform-style: preserve-3d; }
+  .card-container.flipped .card-inner { transform: rotateY(180deg); }
+  .card-back { transform: rotateY(180deg); }
+  .card-front, .card-back { backface-visibility: hidden; position: absolute; inset: 0; }
+  @keyframes pop { 0%,100%{transform:scale(1)} 50%{transform:scale(1.2)} }
+  .pop { animation: pop 0.3s ease; }
+  @keyframes tanuki-dance { 0%,100%{transform:rotate(-5deg)} 50%{transform:rotate(5deg)} }
+  .dance { animation: tanuki-dance 0.5s infinite; }
+</style>
+</head>
+<body class="bg-amber-950 text-gray-100 min-h-screen" role="main">
+<div class="max-w-4xl mx-auto p-4">
+  <div class="text-center mb-4">
+    <div id="tanukiEmoji" class="text-5xl mb-1 inline-block">🦝</div>
+    <h1 class="text-2xl font-bold text-yellow-300" style="text-shadow:0 0 10px rgba(253,224,71,0.6)">
+      タヌキ 化けくらべ
+    </h1>
+    <p class="text-amber-200 text-sm">タヌキが化けた正体を当てよ！全問クリアで「狸大将」称号獲得</p>
+  </div>
+
+  <!-- Score bar -->
+  <div class="flex items-center justify-between mb-4 bg-amber-900/50 rounded-xl p-3 border border-amber-700">
+    <div class="text-sm"><span class="text-yellow-300 font-bold">スコア: </span><span id="score" class="text-white font-bold text-lg">0</span></div>
+    <div class="text-sm"><span class="text-yellow-300 font-bold">正解: </span><span id="correct" class="text-green-300 font-bold">0</span>/<span id="total" class="text-gray-300">0</span></div>
+    <div class="text-sm"><span class="text-yellow-300 font-bold">残り: </span><span id="remaining" class="text-orange-300 font-bold">0</span>枚</div>
+  </div>
+
+  <!-- Game area -->
+  <div id="gameArea">
+    <div id="cardGrid" class="grid grid-cols-4 sm:grid-cols-5 gap-3 mb-4" role="list" aria-label="カードグリッド"></div>
+  </div>
+
+  <!-- Quiz panel -->
+  <div id="quizPanel" class="hidden bg-amber-900/70 rounded-2xl p-5 border border-amber-600 mb-4">
+    <div class="flex items-start gap-4">
+      <div class="text-5xl" id="quizEmoji">🦝</div>
+      <div class="flex-1">
+        <p class="text-amber-200 text-sm mb-1">「このタヌキ、何に化けた？」</p>
+        <h3 id="quizHint" class="text-white font-bold text-lg mb-3"></h3>
+        <div id="quizChoices" class="grid grid-cols-2 gap-2" role="group" aria-label="回答選択肢"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Result panel -->
+  <div id="resultPanel" class="hidden bg-amber-900/70 rounded-2xl p-5 border border-amber-600 mb-4">
+    <div id="resultContent"></div>
+  </div>
+
+  <!-- Buttons -->
+  <div class="flex gap-3 justify-center flex-wrap">
+    <button id="btnNew" class="px-6 py-2 bg-yellow-700 hover:bg-yellow-600 rounded-xl font-bold transition focus:outline-none focus:ring-2 focus:ring-yellow-400">🃏 新しいゲーム</button>
+    <button id="btnDeck" class="px-6 py-2 bg-amber-800 hover:bg-amber-700 rounded-xl font-bold transition focus:outline-none focus:ring-2 focus:ring-amber-400">📖 カード一覧</button>
+  </div>
+
+  <!-- Deck modal -->
+  <div id="deckModal" class="hidden mt-4 bg-amber-900/40 rounded-2xl p-4 border border-amber-700">
+    <h2 class="text-yellow-300 font-bold mb-3">全カード一覧（30枚）</h2>
+    <div id="deckList" class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs"></div>
+    <button id="btnCloseDeck" class="mt-3 px-4 py-2 bg-gray-700 hover:bg-gray-600 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-gray-400">閉じる</button>
+  </div>
+</div>
+
+<script>
+function escapeHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+
+const CARDS = [
+  { id:1,  answer:'お坊さん',    emoji:'🧘', hint:'頭がつるつる、袈裟を纏い念仏を唱える',    desc:'昔話で最も多い化けパターン。高野山への旅僧に化けて宿を騙す。', category:'人' },
+  { id:2,  answer:'お姫様',      emoji:'👸', hint:'白い肌に赤い口紅、十二単を身に纏う',       desc:'殿様に取り入ろうと美しい姫に化けたが、尻尾が隠せなかった。', category:'人' },
+  { id:3,  answer:'老婆',        emoji:'👵', hint:'腰が曲がり、杖をつき、白髪の老女',         desc:'夜道で困っているおばあさんに化けて、旅人を惑わせる常套手段。', category:'人' },
+  { id:4,  answer:'武士',        emoji:'⚔️', hint:'甲冑を身に着け刀を腰に差した侍',          desc:'江戸時代、武士に化けて通行手形を偽造しようとした記録あり。', category:'人' },
+  { id:5,  answer:'子供',        emoji:'👦', hint:'無邪気に笑う子供の姿、母を呼ぶ声',        desc:'深夜に泣き声を上げ、拾い上げようとした人を沼に引き込む手口。', category:'人' },
+  { id:6,  answer:'提灯',        emoji:'🏮', hint:'夜道に浮かぶ揺れる灯り',                   desc:'提灯火とも呼ばれる。農道に浮かぶ怪しい光の正体はタヌキだった。', category:'物' },
+  { id:7,  answer:'茶釜',        emoji:'🫖', hint:'鉄製の丸い鍋、お湯が沸く',                 desc:'「文福茶釜」の伝説。群馬の茂林寺に伝わる有名な化けタヌキ話。', category:'物' },
+  { id:8,  answer:'石灯籠',      emoji:'🪔', hint:'神社の参道に並ぶ石造りの灯り',            desc:'夜の神社でタヌキが石灯籠に化けて参拝者を試したという怪談。', category:'物' },
+  { id:9,  answer:'大木',        emoji:'🌳', hint:'幹が太く、根が張り出した大きな木',         desc:'百年生きたタヌキが神木に化け、参拝者の願いを聞いた伝説。', category:'物' },
+  { id:10, answer:'雨傘',        emoji:'☂️', hint:'雨の日に軒先に立てかけてある傘',          desc:'借り傘として置かれていたが、翌朝なくなっていた。タヌキの仕業。', category:'物' },
+  { id:11, answer:'キツネ',      emoji:'🦊', hint:'尖った耳、赤毛の体、ふさふさの尾',        desc:'キツネに化けてその縄張りに侵入し、獲物を横取りしようとした。', category:'動物' },
+  { id:12, answer:'牛',          emoji:'🐂', hint:'大きな体、鋭い角、黒い毛',               desc:'夜道で農民の牛の中に混じり、田畑のものを食い荒らした記録。', category:'動物' },
+  { id:13, answer:'猫',          emoji:'🐱', hint:'ひげを持つ小さな体、するりと動く',         desc:'家猫に化けて囲炉裏の魚をかすめ取る手口。近世の怪談によく登場。', category:'動物' },
+  { id:14, answer:'白蛇',        emoji:'🐍', hint:'白く細長い体、神社に現れる聖なる蛇',      desc:'神の使いである白蛇に化けて神社に居座り、参拝者の奉納物を受け取った。', category:'動物' },
+  { id:15, answer:'鶴',          emoji:'🦢', hint:'白い羽、長い首、優雅な飛翔',              desc:'鶴に化けて漁師の網から魚を奪う。夜明けに正体がばれた。', category:'動物' },
+  { id:16, answer:'月',          emoji:'🌕', hint:'夜空に輝く丸い光、うさぎが住む',          desc:'「月が二つある」という怪奇現象の正体がタヌキが空に浮かべた幻とわかった話。', category:'自然' },
+  { id:17, answer:'霧',          emoji:'🌫️', hint:'視界を遮る白いもや、静かに広がる',       desc:'深夜の山道に濃霧が立ち込め、旅人が迷うとその中心にタヌキがいた。', category:'自然' },
+  { id:18, answer:'川',          emoji:'🌊', hint:'流れる水の音、川辺の涼しさ',              desc:'存在しないはずの川が突然現れ、渡ろうとした旅人がずぶ濡れになった話。', category:'自然' },
+  { id:19, answer:'山道',        emoji:'🏔️', hint:'うねる山の小道、先が見えない曲がり道',  desc:'真っすぐ歩いているのに同じ場所を何度も通る「道迷い」の術。', category:'自然' },
+  { id:20, answer:'雪',          emoji:'❄️', hint:'白い結晶が積もる、真冬の景色',           desc:'夏の夜道に雪が積もっているという幻を見せ、旅人を立往生させた話。', category:'自然' },
+  { id:21, answer:'屋敷',        emoji:'🏯', hint:'立派な塀と門、灯りの漏れる大邸宅',       desc:'荒野に突然現れた豪邸。泊まると翌朝は野原の真ん中で寝ていた。', category:'場所' },
+  { id:22, answer:'橋',          emoji:'🌉', hint:'川に架かる石造りの橋',                    desc:'現れては消える橋。渡り終えると橋がなく崖の淵に立っていた。', category:'場所' },
+  { id:23, answer:'宿屋',        emoji:'🏠', hint:'「旅籠」の看板、温かい灯り',              desc:'疲れた旅人の前に現れる旅籠。朝目覚めると廃屋の中で寝ていた。', category:'場所' },
+  { id:24, answer:'神社',        emoji:'⛩️', hint:'鳥居と拝殿、参道の石畳',               desc:'参拝した神社が翌日存在しないと気づく。タヌキが作り出した幻の社。', category:'場所' },
+  { id:25, answer:'市場',        emoji:'🏪', hint:'人が賑わい、商人が呼び込みをする',        desc:'賑やかな市場で買い物をすると、財布の中身が木の葉に変わっていた。', category:'場所' },
+  { id:26, answer:'太鼓',        emoji:'🥁', hint:'革を張った打楽器、ドンドン響く音',        desc:'タヌキのお腹はふくれており、たたくと太鼓のように鳴る。有名な擬態芸能。', category:'芸能' },
+  { id:27, answer:'能面',        emoji:'🎭', hint:'白い能楽の仮面、表情のない顔',            desc:'能舞台に紛れ込んだタヌキが能面をかぶり、一夜だけ踊り明かした。', category:'芸能' },
+  { id:28, answer:'三味線',      emoji:'🎸', hint:'三本弦の和楽器、撥でかき鳴らす',         desc:'宴席に現れた女芸人の三味線の音が妖艶すぎると思ったらタヌキだった。', category:'芸能' },
+  { id:29, answer:'花火',        emoji:'🎆', hint:'夜空に咲く色とりどりの光の花',           desc:'お祭りの夜、誰も打ち上げていないのに花火が上がる。タヌキの花火術。', category:'芸能' },
+  { id:30, answer:'絵巻物',      emoji:'📜', hint:'巻いた和紙に絵が描かれた巻物',           desc:'珍しい絵巻を売りに来た商人の正体がタヌキで、翌朝絵巻は木の葉に戻った。', category:'芸能' },
+];
+
+const GAME_SIZE = 15;
+let deck = [], flippedCards = [], score = 0, correct = 0, totalAsked = 0;
+let currentCard = null, activeCardEl = null;
+let gameCards = [];
+
+function shuffle(arr) {
+  const a = [...arr];
+  for (let i = a.length-1; i>0; i--) {
+    const j = Math.floor(Math.random()*(i+1));
+    [a[i],a[j]] = [a[j],a[i]];
+  }
+  return a;
+}
+
+function newGame() {
+  gameCards = shuffle(CARDS).slice(0, GAME_SIZE);
+  deck = gameCards.map(c => ({...c, revealed: false}));
+  score = 0; correct = 0; totalAsked = 0;
+  currentCard = null;
+  document.getElementById('quizPanel').classList.add('hidden');
+  document.getElementById('resultPanel').classList.add('hidden');
+  updateScore();
+  renderCards();
+}
+
+function updateScore() {
+  document.getElementById('score').textContent = score;
+  document.getElementById('correct').textContent = correct;
+  document.getElementById('total').textContent = totalAsked;
+  document.getElementById('remaining').textContent = deck.filter(c=>!c.revealed).length;
+}
+
+function renderCards() {
+  const grid = document.getElementById('cardGrid');
+  grid.innerHTML = '';
+  deck.forEach((card, i) => {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'card-container relative cursor-pointer';
+    wrapper.style.height = '90px';
+    wrapper.setAttribute('role','listitem');
+    wrapper.setAttribute('tabindex','0');
+    wrapper.setAttribute('aria-label', card.revealed ? escapeHtml(card.answer) + 'のカード（解答済み）' : 'カード ' + (i+1));
+
+    if (card.revealed) wrapper.classList.add('flipped');
+
+    wrapper.innerHTML = `
+      <div class="card-inner w-full h-full relative">
+        <div class="card-front absolute inset-0 ${card.revealed ? 'bg-amber-800' : 'bg-amber-700 hover:bg-amber-600'} rounded-xl border-2 border-amber-500 flex flex-col items-center justify-center p-1 transition">
+          <div class="text-3xl">🦝</div>
+          <div class="text-xs text-amber-200 mt-1">化け中…</div>
+        </div>
+        <div class="card-back absolute inset-0 ${card.revealed ? 'bg-green-900 border-green-500' : 'bg-amber-700 border-amber-500'} rounded-xl border-2 flex flex-col items-center justify-center p-1">
+          <div class="text-3xl">${escapeHtml(card.emoji)}</div>
+          <div class="text-xs text-center text-green-200 mt-1 leading-tight">${escapeHtml(card.answer)}</div>
+        </div>
+      </div>`;
+
+    if (!card.revealed) {
+      const handler = () => openQuiz(card, wrapper);
+      wrapper.addEventListener('click', handler);
+      wrapper.addEventListener('keydown', e => { if(e.key==='Enter'||e.key===' ') handler(); });
+    }
+    grid.appendChild(wrapper);
+  });
+}
+
+function openQuiz(card, el) {
+  currentCard = card;
+  activeCardEl = el;
+
+  const wrongPool = shuffle(CARDS.filter(c => c.answer !== card.answer)).slice(0, 3);
+  const choices = shuffle([card, ...wrongPool]);
+
+  document.getElementById('quizEmoji').textContent = '🦝';
+  document.getElementById('quizHint').textContent = card.hint;
+
+  const choicesEl = document.getElementById('quizChoices');
+  choicesEl.innerHTML = '';
+  choices.forEach(ch => {
+    const btn = document.createElement('button');
+    btn.className = 'py-2 px-3 bg-amber-800 hover:bg-amber-700 rounded-xl text-sm font-bold border border-amber-600 transition focus:outline-none focus:ring-2 focus:ring-yellow-400 flex items-center gap-2';
+    btn.setAttribute('aria-label', ch.answer + 'を選択');
+    btn.innerHTML = `<span>${escapeHtml(ch.emoji)}</span><span>${escapeHtml(ch.answer)}</span>`;
+    btn.addEventListener('click', () => answer(ch.answer === card.answer, card));
+    choicesEl.appendChild(btn);
+  });
+
+  document.getElementById('quizPanel').classList.remove('hidden');
+  document.getElementById('resultPanel').classList.add('hidden');
+  document.getElementById('quizPanel').scrollIntoView({behavior:'smooth'});
+}
+
+function answer(correct_, card) {
+  totalAsked++;
+  if (correct_) {
+    score += 10;
+    correct++;
+    card.revealed = true;
+    document.getElementById('tanukiEmoji').classList.add('dance');
+    setTimeout(() => document.getElementById('tanukiEmoji').classList.remove('dance'), 1000);
+  }
+  document.getElementById('quizPanel').classList.add('hidden');
+
+  const resEl = document.getElementById('resultPanel');
+  resEl.classList.remove('hidden');
+  resEl.innerHTML = `
+    <div class="${correct_ ? 'text-green-300' : 'text-red-300'} font-bold text-lg mb-2">
+      ${correct_ ? '✅ 正解！' : '❌ 不正解…'}
+    </div>
+    <div class="flex items-start gap-3">
+      <div class="text-4xl">${escapeHtml(card.emoji)}</div>
+      <div>
+        <p class="font-bold text-yellow-200">${escapeHtml(card.answer)}</p>
+        <p class="text-sm text-gray-300 mt-1">${escapeHtml(card.desc)}</p>
+        <p class="text-xs text-amber-400 mt-1">カテゴリ: ${escapeHtml(card.category)}</p>
+      </div>
+    </div>`;
+
+  updateScore();
+  renderCards();
+
+  const remaining = deck.filter(c=>!c.revealed).length;
+  if (remaining === 0) {
+    setTimeout(showFinalResult, 800);
+  }
+}
+
+function showFinalResult() {
+  const pct = Math.round(correct / totalAsked * 100); // xss-ok: 数値のみ
+  let title = pct >= 90 ? '🏆 狸大将！' : pct >= 70 ? '🦝 化け師匠' : pct >= 50 ? '🌿 見習いタヌキ' : '🍃 まだまだ修行中';
+  document.getElementById('resultPanel').innerHTML = `
+    <div class="text-center">
+      <div class="text-5xl mb-2">${pct >= 90 ? '🏆' : '🦝'}</div>
+      <h2 class="text-2xl font-bold text-yellow-300">${escapeHtml(title)}</h2>
+      <p class="text-gray-300 mt-2">${correct}問正解 / ${totalAsked}問 (${pct}%)</p> <!-- xss-ok: 数値のみ -->
+      <p class="text-yellow-200 font-bold mt-1">スコア: ${score}点</p> <!-- xss-ok: 数値のみ -->
+      ${pct >= 90 ? '<p class="text-orange-300 mt-2 font-bold">称号「狸大将」を獲得しました！</p>' : ''}
+      <button onclick="newGame()" class="mt-4 px-6 py-2 bg-yellow-700 hover:bg-yellow-600 rounded-xl font-bold transition focus:outline-none focus:ring-2 focus:ring-yellow-400">もう一度</button>
+    </div>`;
+}
+
+document.getElementById('btnNew').addEventListener('click', newGame);
+document.getElementById('btnDeck').addEventListener('click', () => {
+  const modal = document.getElementById('deckModal');
+  modal.classList.toggle('hidden');
+  if (!modal.classList.contains('hidden')) {
+    const list = document.getElementById('deckList');
+    list.innerHTML = '';
+    CARDS.forEach(c => {
+      const div = document.createElement('div');
+      div.className = 'bg-amber-900/50 rounded-lg p-2 border border-amber-800';
+      div.innerHTML = `<span class="text-lg">${escapeHtml(c.emoji)}</span> <span class="font-bold">${escapeHtml(c.answer)}</span><br><span class="text-gray-400 text-xs">${escapeHtml(c.category)}</span>`;
+      list.appendChild(div);
+    });
+  }
+});
+document.getElementById('btnCloseDeck').addEventListener('click', () => {
+  document.getElementById('deckModal').classList.add('hidden');
+});
+
+newGame();
+</script>
+</body>
+</html>
